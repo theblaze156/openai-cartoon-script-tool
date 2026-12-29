@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cartoon Script Studio</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --card: #171a23;
+      --border: #2a3040;
+      --text: #eef1f7;
+      --muted: #98a2b3;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.45rem; }
+    .badge {
+      font-size: 0.78rem; padding: 4px 10px; border-radius: 999px;
+      background: #1f2536; border: 1px solid var(--border); color: var(--muted);
+    }
+    .panel {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 18px;
+    }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    textarea, input, select {
+      width: 100%; background: #0d1018; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font: inherit;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; margin-top: 12px; }
+    @media (max-width: 640px) { .row { grid-template-columns: 1fr; } }
+    button {
+      background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+      padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    button.secondary { background: #232838; color: var(--text); border: 1px solid var(--border); }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 20px 0 12px; flex-wrap: wrap; }
+    .scene {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 14px; transition: border-color 0.25s;
+    }
+    .scene.updated { border-color: var(--ok); }
+    .scene-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+    .scene-title { font-weight: 700; font-size: 1.05rem; }
+    .setting { color: var(--muted); font-style: italic; font-size: 0.9rem; margin: 4px 0 12px; }
+    .line { margin: 6px 0; }
+    .char { font-weight: 700; color: #a5b4fc; }
+    .dir { color: var(--muted); font-size: 0.88rem; }
+    .rewrite-box { display: flex; gap: 8px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .error { color: #fca5a5; background: #3b141a; border: 1px solid #7f1d1d; padding: 10px 12px; border-radius: 8px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Cartoon Script Studio</h1>
+      <span id="modeBadge" class="badge">Checking mode...</span>
+    </header>
+
+    <div class="panel">
+      <label for="idea">Cartoon idea</label>
+      <textarea id="idea" rows="3" placeholder="A sleepy cat accidentally invents a time machine out of a toaster..."></textarea>
+      <div class="row">
+        <div>
+          <label for="sceneCount">Scenes</label>
+          <select id="sceneCount">
+            <option value="2">2 scenes</option>
+            <option value="3" selected>3 scenes</option>
+            <option value="4">4 scenes</option>
+            <option value="5">5 scenes</option>
+          </select>
+        </div>
+        <div>
+          <label for="tone">Tone</label>
+          <input id="tone" value="playful, snappy" />
+        </div>
+        <button id="genBtn">Generate Script</button>
+      </div>
+      <div id="errBox" class="error" hidden></div>
+    </div>
+
+    <div id="output" hidden>
+      <div class="toolbar">
+        <h2 id="scriptTitle" style="margin:0;font-size:1.2rem;"></h2>
+        <div style="display:flex;gap:8px;">
+          <button class="secondary" id="exportMd">Export Markdown</button>
+          <button class="secondary" id="exportJson">Export JSON</button>
+        </div>
+      </div>
+      <div id="scenes"></div>
+    </div>
+  </div>
+
+  <script>
+    let currentScript = null;
+    const errBox = document.getElementById("errBox");
+    const showError = (msg) => { errBox.textContent = msg; errBox.hidden = !msg; };
+
+    fetch("/api/health").then(r => r.json()).then(d => {
+      document.getElementById("modeBadge").textContent =
+        d.mode === "openai" ? `OpenAI API (${d.model})` : "Demo Preview Mode (set OPENAI_API_KEY for live OpenAI)";
+    });
+
+    function render(updatedSceneNum = null) {
+      document.getElementById("output").hidden = false;
+      document.getElementById("scriptTitle").textContent = currentScript.title;
+      const box = document.getElementById("scenes");
+      box.innerHTML = "";
+      currentScript.scenes.forEach((sc) => {
+        const card = document.createElement("div");
+        card.className = "scene" + (sc.scene_number === updatedSceneNum ? " updated" : "");
+        const linesHtml = sc.lines.map(l =>
+          `<div class="line"><span class="char">${esc(l.character)}</span>` +
+          (l.direction ? ` <span class="dir">(${esc(l.direction)})</span>` : "") +
+          `: ${esc(l.dialogue)}</div>`
+        ).join("");
+        card.innerHTML = `
+          <div class="scene-head">
+            <span class="scene-title">Scene ${sc.scene_number}: ${esc(sc.title)}</span>
+          </div>
+          <div class="setting">${esc(sc.setting)}</div>
+          ${linesHtml}
+          <div class="rewrite-box">
+            <input type="text" id="note-${sc.scene_number}" placeholder="Optional rewrite note (e.g. make the punchline visual)" />
+            <button class="secondary" data-rewrite="${sc.scene_number}">Rewrite Scene ${sc.scene_number}</button>
+          </div>`;
+        box.appendChild(card);
+      });
+      box.querySelectorAll("button[data-rewrite]").forEach(btn => {
+        btn.onclick = () => rewriteScene(Number(btn.dataset.rewrite), btn);
+      });
+    }
+
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+    }
+
+    document.getElementById("genBtn").onclick = async () => {
+      showError("");
+      const idea = document.getElementById("idea").value.trim();
+      if (idea.length < 3) return showError("Enter a short idea (at least 3 characters).");
+      const btn = document.getElementById("genBtn");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            idea,
+            scene_count: Number(document.getElementById("sceneCount").value),
+            tone: document.getElementById("tone").value.trim() || "playful",
+          }),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+        currentScript = await res.json();
+        render();
+      } catch (e) { showError(e.message); } finally { btn.disabled = false; }
+    };
+
+    async function rewriteScene(sceneNum, btn) {
+      showError("");
+      btn.disabled = true;
+      try {
+        const instruction = document.getElementById(`note-${sceneNum}`).value.trim();
+        const res = await fetch("/api/rewrite-scene", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({ script: currentScript, scene_number: sceneNum, instruction }),
+        });
+        if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+        currentScript = await res.json();
+        render(sceneNum);
+      } catch (e) { showError(e.message); } finally { btn.disabled = false; }
+    }
+
+    function download(name, text, type) {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([text], {type}));
+      a.download = name;
+      a.click();
+    }
+
+    document.getElementById("exportJson").onclick = () => {
+      if (currentScript) download("cartoon-script.json", JSON.stringify(currentScript, null, 2), "application/json");
+    };
+    document.getElementById("exportMd").onclick = async () => {
+      if (!currentScript) return;
+      const res = await fetch("/api/export/markdown", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(currentScript),
+      });
+      download("cartoon-script.md", await res.text(), "text/markdown");
+    };
+  </script>
+</body>
+</html>
